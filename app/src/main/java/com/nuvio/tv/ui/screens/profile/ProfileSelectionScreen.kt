@@ -194,6 +194,7 @@ private sealed interface ProfilePinOverlayState {
     data class VerifyCurrentForChange(override val profile: UserProfile) : ProfilePinOverlayState
     data class VerifyCurrentForRemove(override val profile: UserProfile) : ProfilePinOverlayState
     data class VerifyCurrentForDelete(override val profile: UserProfile) : ProfilePinOverlayState
+    data class VerifyPrimaryForCreate(override val profile: UserProfile) : ProfilePinOverlayState
 }
 
 private enum class ProfilePinEntryStage {
@@ -430,7 +431,15 @@ fun ProfileSelectionScreen(
                         suppressOptionsDialogFirstKeyUp = true
                         longPressedProfile = profile
                     },
-                    onAddProfileClick = { showCreateProfile = true }
+                    onAddProfileClick = {
+                        val primaryProfile = profiles.firstOrNull { it.isPrimary } ?: profiles.firstOrNull { it.id == 1 }
+                        if (primaryProfile != null && profilePinEnabled[primaryProfile.id] == true) {
+                            pinOverlayError = null
+                            pinOverlayState = ProfilePinOverlayState.VerifyPrimaryForCreate(primaryProfile)
+                        } else {
+                            showCreateProfile = true
+                        }
+                    }
                 )
             } else {
                 ProfilePinOverlay(
@@ -533,6 +542,26 @@ fun ProfileSelectionScreen(
                                             pinOverlayError = null
                                             pinOverlayState = null
                                             profileToDelete = activePinOverlay.profile
+                                        } else {
+                                            pinOverlayError = if (verify.retryAfterSeconds > 0) {
+                                                context.getString(R.string.profile_pin_locked, verify.retryAfterSeconds)
+                                            } else {
+                                                context.getString(R.string.profile_pin_incorrect)
+                                            }
+                                        }
+                                    }.onFailure {
+                                        pinOverlayError = context.getString(R.string.profile_pin_verify_error)
+                                    }
+                                }
+                            }
+
+                            is ProfilePinOverlayState.VerifyPrimaryForCreate -> {
+                                viewModel.verifyProfilePin(activePinOverlay.profile.id, pin) { result ->
+                                    result.onSuccess { verify ->
+                                        if (verify.unlocked) {
+                                            pinOverlayError = null
+                                            pinOverlayState = null
+                                            showCreateProfile = true
                                         } else {
                                             pinOverlayError = if (verify.retryAfterSeconds > 0) {
                                                 context.getString(R.string.profile_pin_locked, verify.retryAfterSeconds)
@@ -735,16 +764,11 @@ fun ProfileSelectionScreen(
                     }
                 }
 
-                if (!profile.isPrimary) {
+                if (!profile.isPrimary && profilePinEnabled[profile.id] != true) {
                     Button(
                         onClick = {
                             longPressedProfile = null
-                            if (profilePinEnabled[profile.id] == true) {
-                                pinOverlayError = null
-                                pinOverlayState = ProfilePinOverlayState.VerifyCurrentForDelete(profile)
-                            } else {
-                                profileToDelete = profile
-                            }
+                            profileToDelete = profile
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.colors(
@@ -754,6 +778,14 @@ fun ProfileSelectionScreen(
                     ) {
                         Text(stringResource(R.string.profile_delete))
                     }
+                } else if (!profile.isPrimary && profilePinEnabled[profile.id] == true) {
+                    Text(
+                        text = "Remove the PIN lock before deleting this profile.",
+                        color = NuvioTheme.colors.TextSecondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -2303,6 +2335,7 @@ private fun ProfilePinOverlay(
             state is ProfilePinOverlayState.VerifyCurrentForChange -> stringResource(R.string.profile_pin_overlay_change_verify_heading, state.profile.name)
             state is ProfilePinOverlayState.VerifyCurrentForRemove -> stringResource(R.string.profile_pin_overlay_remove_verify_heading, state.profile.name)
             state is ProfilePinOverlayState.VerifyCurrentForDelete -> stringResource(R.string.profile_pin_overlay_delete_verify_heading, state.profile.name)
+            state is ProfilePinOverlayState.VerifyPrimaryForCreate -> stringResource(R.string.profile_pin_overlay_unlock_heading, state.profile.name)
             entryStage == ProfilePinEntryStage.Confirm -> stringResource(R.string.profile_pin_overlay_confirm_heading)
             else -> stringResource(R.string.profile_pin_overlay_set_heading, state.profile.name)
         }
@@ -2314,6 +2347,7 @@ private fun ProfilePinOverlay(
             state is ProfilePinOverlayState.VerifyCurrentForChange -> stringResource(R.string.profile_pin_overlay_change_verify_support)
             state is ProfilePinOverlayState.VerifyCurrentForRemove -> stringResource(R.string.profile_pin_overlay_remove_verify_support)
             state is ProfilePinOverlayState.VerifyCurrentForDelete -> stringResource(R.string.profile_pin_overlay_delete_verify_support)
+            state is ProfilePinOverlayState.VerifyPrimaryForCreate -> "Enter the primary profile PIN to create a new profile."
             entryStage == ProfilePinEntryStage.Confirm -> stringResource(R.string.profile_pin_overlay_confirm_support)
             else -> stringResource(R.string.profile_pin_overlay_set_support)
         }
@@ -2374,7 +2408,8 @@ private fun ProfilePinOverlay(
             if (state is ProfilePinOverlayState.Unlock ||
                 state is ProfilePinOverlayState.VerifyCurrentForChange ||
                 state is ProfilePinOverlayState.VerifyCurrentForRemove ||
-                state is ProfilePinOverlayState.VerifyCurrentForDelete
+                state is ProfilePinOverlayState.VerifyCurrentForDelete ||
+                state is ProfilePinOverlayState.VerifyPrimaryForCreate
             ) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(

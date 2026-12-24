@@ -261,6 +261,10 @@ class ProfileSelectionViewModel @Inject constructor(
     }
 
     fun deleteProfile(id: Int) {
+        if (id == 1 || isProfilePinEnabled(id)) {
+            Log.w("ProfileSelectionVM", "Refusing to delete primary or PIN-locked profile $id")
+            return
+        }
         viewModelScope.launch {
             // Not cancellable as a whole: Back mid-delete cancels this scope, and a delete that stops after
             // its local half leaves the profile on the server, so the next pull lists it again, empty.
